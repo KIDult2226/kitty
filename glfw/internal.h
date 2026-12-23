@@ -639,6 +639,8 @@ struct _GLFWlibrary {
         GLFWclipboardlostfun clipboard_lost;
         GLFWsystemcolorthemechangefun system_color_theme_change;
         GLFWdrawtextfun draw_text;
+        GLFWdrawtextfun draw_text_regular;
+        GLFWtitlebartabmousefun titlebar_tab_mouse;
         GLFWcurrentselectionfun get_current_selection;
         GLFWhascurrentselectionfun has_current_selection;
         GLFWimecursorpositionfun get_ime_cursor_position;

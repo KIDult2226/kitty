@@ -1571,6 +1571,9 @@ def redirect_mouse_handling(yes: bool) -> None:
 def get_click_interval() -> float:
     pass
 
+def set_wayland_titlebar_tabs(os_window_id: int, titles: Sequence[str], ids: Sequence[int], active: int, active_bg: int, active_fg: int, inactive_fg: int) -> bool:
+    pass
+
 def glfw_get_keyboard_repeat_interval() -> float:
     pass
 

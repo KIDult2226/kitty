@@ -353,6 +353,20 @@ glfwSetDrawTextFunction(GLFWdrawtextfun cbfun) {
     return cbfun;
 }
 
+GLFWAPI GLFWdrawtextfun
+glfwSetDrawTextRegularFunction(GLFWdrawtextfun cbfun) {
+    _GLFW_REQUIRE_INIT_OR_RETURN(NULL);
+    _GLFW_SWAP_POINTERS(_glfw.callbacks.draw_text_regular, cbfun);
+    return cbfun;
+}
+
+GLFWAPI GLFWtitlebartabmousefun
+glfwSetTitlebarTabMouseCallback(GLFWtitlebartabmousefun cbfun) {
+    _GLFW_REQUIRE_INIT_OR_RETURN(NULL);
+    _GLFW_SWAP_POINTERS(_glfw.callbacks.titlebar_tab_mouse, cbfun);
+    return cbfun;
+}
+
 GLFWAPI GLFWcurrentselectionfun
 glfwSetCurrentSelectionCallback(GLFWcurrentselectionfun cbfun) {
     _GLFW_REQUIRE_INIT_OR_RETURN(NULL);

@@ -1545,6 +1545,39 @@ csd_title_render_ctx_for(const GLFWTitlebarFont *font) {
 }
 
 static bool
+draw_text_impl(
+    GLFWwindow *window,
+    const char *text,
+    uint32_t fg,
+    uint32_t bg,
+    uint8_t *output_buf,
+    size_t width,
+    size_t height,
+    float x_offset,
+    float y_offset,
+    size_t right_margin,
+    bool is_single_glyph,
+    bool bold) {
+    // Used to render text in Wayland client side decorations
+    if (!set_callback_window(window)) return false;
+    double xdpi, ydpi;
+    get_window_dpi(window, &xdpi, &ydpi);
+    GLFWTitlebarFont font = glfwGetTitlebarFont();
+    if (!bold) font.bold = false;
+    FreeTypeRenderCtx ctx = csd_title_render_ctx_for(&font);
+    if (!ctx && !(ctx = freetype_render_ctx(true))) return false;
+    unsigned px_sz = (unsigned)round(font.point_size * ydpi / 72. * font.text_scale);
+    px_sz = MIN(px_sz, (unsigned)(height * 3 / 4));
+    // Center the text
+    size_t text_width = freetype_text_width_for_single_line(ctx, text, px_sz);
+    size_t available = width > right_margin + (size_t)x_offset ? width - right_margin - (size_t)x_offset : 0;
+    if (text_width < available) x_offset += (float)((available - text_width) / 2.);
+    bool ok = render_single_line(ctx, text, px_sz, fg, bg, output_buf, width, height, x_offset, y_offset, right_margin, is_single_glyph);
+    if (!ok && PyErr_Occurred()) PyErr_Print();
+    return ok;
+}
+
+static bool
 draw_text_callback(
     GLFWwindow *window,
     const char *text,
@@ -1557,22 +1590,29 @@ draw_text_callback(
     float y_offset,
     size_t right_margin,
     bool is_single_glyph) {
-    // Used only to render the title in Wayland client side decorations
-    if (!set_callback_window(window)) return false;
-    double xdpi, ydpi;
-    get_window_dpi(window, &xdpi, &ydpi);
-    const GLFWTitlebarFont font = glfwGetTitlebarFont();
-    FreeTypeRenderCtx ctx = csd_title_render_ctx_for(&font);
-    if (!ctx && !(ctx = freetype_render_ctx(true))) return false;
-    unsigned px_sz = (unsigned)round(font.point_size * ydpi / 72. * font.text_scale);
-    px_sz = MIN(px_sz, (unsigned)(height * 3 / 4));
-    // Center the title
-    size_t text_width = freetype_text_width_for_single_line(ctx, text, px_sz);
-    size_t available = width > right_margin + (size_t)x_offset ? width - right_margin - (size_t)x_offset : 0;
-    if (text_width < available) x_offset += (float)((available - text_width) / 2.);
-    bool ok = render_single_line(ctx, text, px_sz, fg, bg, output_buf, width, height, x_offset, y_offset, right_margin, is_single_glyph);
-    if (!ok && PyErr_Occurred()) PyErr_Print();
-    return ok;
+    return draw_text_impl(window, text, fg, bg, output_buf, width, height, x_offset, y_offset, right_margin, is_single_glyph, true);
+}
+
+static bool
+draw_text_regular_callback(
+    GLFWwindow *window,
+    const char *text,
+    uint32_t fg,
+    uint32_t bg,
+    uint8_t *output_buf,
+    size_t width,
+    size_t height,
+    float x_offset,
+    float y_offset,
+    size_t right_margin,
+    bool is_single_glyph) {
+    return draw_text_impl(window, text, fg, bg, output_buf, width, height, x_offset, y_offset, right_margin, is_single_glyph, false);
+}
+
+static void
+titlebar_tab_mouse_callback(GLFWwindow *window, uint64_t tab_id, int button, int action, double x, double y, int mods) {
+    if (!set_callback_window(window)) return;
+    call_boss(handle_titlebar_tab_mouse, "KKiiddi", global_state.callback_os_window->id, tab_id, button, action, x, y, mods);
 }
 
 bool
@@ -2828,6 +2868,8 @@ glfw_init(PyObject UNUSED *self, PyObject *args) {
         glfwSetCocoaURLOpenCallback(apple_url_open_callback);
 #else
         glfwSetDrawTextFunction(draw_text_callback);
+        glfwSetDrawTextRegularFunction(draw_text_regular_callback);
+        glfwSetTitlebarTabMouseCallback(titlebar_tab_mouse_callback);
 #endif
         get_window_dpi(NULL, &global_state.default_dpi.x, &global_state.default_dpi.y);
         edge_spacing_func = edge_sf;
@@ -3730,6 +3772,83 @@ dbus_close_notification(PyObject *self UNUSED, PyObject *args) {
 #endif
 
 static PyObject *
+set_wayland_titlebar_tabs(PyObject *self UNUSED, PyObject *args) {
+    unsigned long long os_window_id;
+    PyObject *titles, *ids;
+    int active;
+    unsigned int active_bg, active_fg, inactive_fg;
+    if (!PyArg_ParseTuple(args, "KOOiIII", &os_window_id, &titles, &ids, &active, &active_bg, &active_fg, &inactive_fg)) return NULL;
+    if (!global_state.is_wayland || !glfwWaylandSetTitlebarTabs) Py_RETURN_FALSE;
+    OSWindow *osw = NULL;
+    for (size_t i = 0; i < global_state.num_os_windows; i++) {
+        if (global_state.os_windows[i].id == os_window_id) {
+            osw = global_state.os_windows + i;
+            break;
+        }
+    }
+    if (!osw || !osw->handle) Py_RETURN_FALSE;
+    PyObject *tseq = PySequence_Fast(titles, "titles must be a sequence");
+    if (!tseq) return NULL;
+    PyObject *iseq = PySequence_Fast(ids, "ids must be a sequence");
+    if (!iseq) {
+        Py_DECREF(tseq);
+        return NULL;
+    }
+    Py_ssize_t count = PySequence_Fast_GET_SIZE(tseq);
+    if (PySequence_Fast_GET_SIZE(iseq) != count) {
+        Py_DECREF(tseq);
+        Py_DECREF(iseq);
+        PyErr_SetString(PyExc_ValueError, "titles and ids must have the same length");
+        return NULL;
+    }
+    if (count > 64) count = 64;
+    const char **ts = calloc(count ? (size_t)count : 1, sizeof(char *));
+    uint64_t *id_arr = calloc(count ? (size_t)count : 1, sizeof(uint64_t));
+    uint32_t *ws = calloc(count ? (size_t)count : 1, sizeof(uint32_t));
+    if (!ts || !id_arr || !ws) {
+        free(ts);
+        free(id_arr);
+        free(ws);
+        Py_DECREF(tseq);
+        Py_DECREF(iseq);
+        return PyErr_NoMemory();
+    }
+    double xdpi, ydpi;
+    get_window_dpi(osw->handle, &xdpi, &ydpi);
+    GLFWTitlebarFont font = glfwGetTitlebarFont();
+    font.bold = false;
+    FreeTypeRenderCtx ctx = csd_title_render_ctx_for(&font);
+    if (!ctx) ctx = freetype_render_ctx(true);
+    const unsigned px_sz = (unsigned)round(font.point_size * ydpi / 72. * font.text_scale);
+    bool ok = true;
+    for (Py_ssize_t i = 0; i < count; i++) {
+        const char *text = PyUnicode_AsUTF8(PySequence_Fast_GET_ITEM(tseq, i));
+        if (!text) {
+            ok = false;
+            break;
+        }
+        ts[i] = text;
+        unsigned long long tid = PyLong_AsUnsignedLongLong(PySequence_Fast_GET_ITEM(iseq, i));
+        if (PyErr_Occurred()) {
+            ok = false;
+            break;
+        }
+        id_arr[i] = tid;
+        ws[i] = ctx ? (uint32_t)freetype_text_width_for_single_line(ctx, text, px_sz) : 0;
+    }
+    bool applied = false;
+    if (ok) applied = glfwWaylandSetTitlebarTabs(osw->handle, (int)count, ts, id_arr, ws, active, active_bg, active_fg, inactive_fg);
+    free(ts);
+    free(id_arr);
+    free(ws);
+    Py_DECREF(tseq);
+    Py_DECREF(iseq);
+    if (!ok) return NULL;
+    if (applied) Py_RETURN_TRUE;
+    Py_RETURN_FALSE;
+}
+
+static PyObject *
 get_click_interval(PyObject *self UNUSED, PyObject *args UNUSED) {
     return PyFloat_FromDouble(monotonic_t_to_s_double(OPT(click_interval)));
 }
@@ -4169,6 +4288,7 @@ static PyMethodDef module_methods[] = {
     METHODB(x11_display, METH_NOARGS),
     METHODB(wayland_compositor_data, METH_NOARGS),
     METHODB(get_click_interval, METH_NOARGS),
+    METHODB(set_wayland_titlebar_tabs, METH_VARARGS),
     METHODB(glfw_get_keyboard_repeat_interval, METH_NOARGS),
     METHODB(is_layer_shell_supported, METH_NOARGS),
     METHODB(x11_window_id, METH_O),

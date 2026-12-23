@@ -2033,6 +2033,7 @@ typedef bool (*GLFWdrawtextfun)(
     float y_offset,
     size_t right_margin,
     bool is_single_glyph);
+typedef void (*GLFWtitlebartabmousefun)(GLFWwindow *window, uint64_t tab_id, int button, int action, double x, double y, int mods);
 typedef char *(*GLFWcurrentselectionfun)(void);
 typedef bool (*GLFWhascurrentselectionfun)(void);
 typedef void (*GLFWclipboarddatafreefun)(void *data);
@@ -2207,6 +2208,8 @@ GLFWAPI unsigned long long glfwAddTimer(monotonic_t interval, bool repeats, GLFW
 GLFWAPI void glfwUpdateTimer(unsigned long long timer_id, monotonic_t interval, bool enabled);
 GLFWAPI void glfwRemoveTimer(unsigned long long);
 GLFWAPI GLFWdrawtextfun glfwSetDrawTextFunction(GLFWdrawtextfun function);
+GLFWAPI GLFWtitlebartabmousefun glfwSetTitlebarTabMouseCallback(GLFWtitlebartabmousefun callback);
+GLFWAPI GLFWdrawtextfun glfwSetDrawTextRegularFunction(GLFWdrawtextfun function);
 GLFWAPI GLFWcurrentselectionfun glfwSetCurrentSelectionCallback(GLFWcurrentselectionfun callback);
 GLFWAPI GLFWhascurrentselectionfun glfwSetHasCurrentSelectionCallback(GLFWhascurrentselectionfun callback);
 GLFWAPI GLFWimecursorpositionfun glfwSetIMECursorPositionCallback(GLFWimecursorpositionfun callback);

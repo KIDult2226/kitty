@@ -1565,6 +1565,7 @@ _glfwPlatformCreateWindow(
     // decorations, whose titlebar height depends on desktop settings. Wait
     // briefly for them, to avoid resizing the window right after it is mapped.
     if (!_glfw.wl.decorationManager && wndconfig->decorated && !is_layer_shell(window)) glfw_wait_for_desktop_settings(ms_to_monotonic_t(200ll));
+    window->wl.decorations.tabs.pressed_index = -1;
     csd_initialize_metrics(window);
     window->wl.transparent = fbconfig->transparent;
     strncpy(window->wl.appId, wndconfig->wl.appId, sizeof(window->wl.appId));
@@ -1623,6 +1624,7 @@ _glfwPlatformDestroyWindow(_GLFWwindow *window) {
     if (window->context.destroy) window->context.destroy(window);
 
     csd_free_all_resources(window);
+    csd_free_titlebar_tabs(window);
     if (window->wl.xdg.decoration) zxdg_toplevel_decoration_v1_destroy(window->wl.xdg.decoration);
 
     if (window->wl.native) wl_egl_window_destroy(window->wl.native);
@@ -3143,6 +3145,15 @@ GLFWAPI void
 glfwWaylandRedrawCSDWindowTitle(GLFWwindow *handle) {
     _GLFWwindow *window = (_GLFWwindow *)handle;
     if (csd_change_title(window)) commit_window_surface_if_safe(window);
+}
+
+GLFWAPI bool
+glfwWaylandSetTitlebarTabs(GLFWwindow *handle, int count, const char **titles, const uint64_t *ids, const uint32_t *widths, int active, uint32_t active_bg, uint32_t active_fg, uint32_t inactive_fg) {
+    _GLFWwindow *window = (_GLFWwindow *)handle;
+    if (!window || window->wl.decorations.serverSide) return false;
+    csd_set_titlebar_tabs(window, count, titles, ids, widths, active, active_bg, active_fg, inactive_fg);
+    if (csd_change_title(window)) commit_window_surface_if_safe(window);
+    return true;
 }
 
 static void

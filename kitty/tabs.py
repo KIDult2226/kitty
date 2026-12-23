@@ -55,6 +55,7 @@ from .fast_data_types import (
     set_active_window,
     set_redirect_keys_to_overlay,
     set_tab_being_dragged,
+    set_wayland_titlebar_tabs,
     set_window_being_dragged,
     start_drag_with_data,
     swap_tabs,
@@ -1662,6 +1663,10 @@ class TabManager:  # {{{
         self._os_window_docks_host: weakref.ReferenceType[Tab] | None = None
         # True when the windows of the OS window docks are in no tab, see park_os_window_docks()
         self._os_window_docks_parked = False
+        self._titlebar_press: dict[str, Any] | None = None
+        self._titlebar_longpress_timer: int | None = None
+        self._titlebar_last_tap: tuple[int, float] | None = None
+        self._titlebar_applied_key: tuple[Any, ...] | None = None
 
         if startup_session is not None:
             self.add_tabs_from_session(startup_session)
@@ -1842,6 +1847,25 @@ class TabManager:  # {{{
                 return w
         return None
 
+    def update_titlebar_tabs(self) -> None:
+        opts = get_options()
+        titles: list[str] = []
+        ids: list[int] = []
+        active = 0
+        for i, t in enumerate(self.tabs):
+            raw = replace_c0_codes_except_nl_space_tab(t.effective_title or '')
+            title = ' '.join(raw.split())[:80] or 'tab'
+            titles.append(title)
+            ids.append(t.id)
+            if t is self.active_tab:
+                active = i
+        key = (tuple(titles), tuple(ids), active,
+               color_as_int(opts.active_tab_background), color_as_int(opts.active_tab_foreground), color_as_int(opts.inactive_tab_foreground))
+        if key == self._titlebar_applied_key:
+            return
+        if set_wayland_titlebar_tabs(self.os_window_id, titles, ids, active, key[3], key[4], key[5]):
+            self._titlebar_applied_key = key
+
     def mark_tab_bar_dirty(self) -> None:
         should_be_shown = not self.tab_bar_hidden and self.tab_bar_should_be_visible
         mark_tab_bar_dirty(self.os_window_id, should_be_shown)
@@ -1851,11 +1875,13 @@ class TabManager:  # {{{
             boss = get_boss()
             for watcher in global_watchers().on_tab_bar_dirty:
                 watcher(boss, w, data)
+        self.update_titlebar_tabs()
 
     def update_tab_bar_data(self) -> None:
         if self.tab_bar.update(self.tab_bar_data):
             for tab in self.tabs:
                 tab.relayout_borders()
+        self.update_titlebar_tabs()
 
     def title_changed(self, tab: Tab) -> None:
         self.mark_tab_bar_dirty()
@@ -2362,6 +2388,89 @@ class TabManager:  # {{{
                 self.recent_tab_bar_mouse_events.clear()
             return
 
+    def _titlebar_cancel_press(self) -> None:
+        if self._titlebar_longpress_timer is not None:
+            remove_timer(self._titlebar_longpress_timer)
+            self._titlebar_longpress_timer = None
+        self._titlebar_press = None
+
+    def _titlebar_long_press_fired(self, timer_id: int | None = None) -> None:
+        self._titlebar_longpress_timer = None
+        press = self._titlebar_press
+        if press is None or press['moved'] or press['fired'] or not press['tab_id']:
+            return
+        press['fired'] = True
+        tab = self.tab_for_id(press['tab_id'])
+        if tab is None:
+            return
+        self._titlebar_last_tap = None
+        get_boss().close_tab(tab)
+
+    def handle_titlebar_tab_mouse(self, tab_id: int, button: int, action: int, x: float, y: float, modifiers: int) -> None:
+        # Events sent by the Wayland CSD titlebar:
+        #   button == -1: motion, button == -2: cancel, button == -3: touch press/release
+        #   button == GLFW_MOUSE_BUTTON_LEFT/MIDDLE with action GLFW_PRESS/GLFW_RELEASE
+        #   tab_id == 0 is the new tab button, tab ids are > 0.
+        # Gestures: tap switches, double tap renames, touch long-press or
+        # middle click closes.
+        if button == -1:
+            press = self._titlebar_press
+            if press is not None and not press['moved']:
+                dx, dy = x - press['x'], y - press['y']
+                if dx * dx + dy * dy > 16.0 * 16.0:
+                    press['moved'] = True
+                    if self._titlebar_longpress_timer is not None:
+                        remove_timer(self._titlebar_longpress_timer)
+                        self._titlebar_longpress_timer = None
+            return
+        if button == -2:
+            self._titlebar_cancel_press()
+            return
+        if button == GLFW_MOUSE_BUTTON_MIDDLE:
+            if action == GLFW_PRESS and tab_id:
+                tab = self.tab_for_id(tab_id)
+                if tab is not None:
+                    self._titlebar_cancel_press()
+                    self._titlebar_last_tap = None
+                    get_boss().close_tab(tab)
+            return
+        is_touch = button == -3
+        if is_touch:
+            button = GLFW_MOUSE_BUTTON_LEFT
+        if button != GLFW_MOUSE_BUTTON_LEFT:
+            return
+        if action == GLFW_PRESS:
+            self._titlebar_cancel_press()
+            self._titlebar_press = {'tab_id': tab_id, 'x': x, 'y': y, 'moved': False, 'fired': False}
+            if tab_id and is_touch:
+                self._titlebar_longpress_timer = add_timer(self._titlebar_long_press_fired, 0.45, False)
+            return
+        if action == GLFW_RELEASE:
+            press = self._titlebar_press
+            if press is None or press['tab_id'] != tab_id:
+                self._titlebar_cancel_press()
+                return
+            fired, moved = press['fired'], press['moved']
+            self._titlebar_cancel_press()
+            if fired or moved:
+                return
+            if tab_id == 0:
+                self.new_tab()
+                return
+            tab = self.tab_for_id(tab_id)
+            if tab is None:
+                return
+            last_tap = self._titlebar_last_tap
+            if last_tap is not None and last_tap[0] == tab_id and monotonic() - last_tap[1] <= get_click_interval():
+                self._titlebar_last_tap = None
+                if self.active_tab is not tab:
+                    self.set_active_tab(tab)
+                get_boss().set_tab_title()
+                return
+            self._titlebar_last_tap = (tab_id, monotonic())
+            if self.active_tab is not tab:
+                self.set_active_tab(tab)
+
     def handle_window_title_bar_mouse(self, window_id: int, x: float, y: float, button: int, modifiers: int, action: int) -> None:
         boss = get_boss()
         if button == -1:  # motion event
@@ -2749,6 +2858,7 @@ class TabManager:  # {{{
     def destroy(self, close_event: CloseEvent | None = None) -> None:
         if close_event is None:
             close_event = {'reason': 'os_window', 'cause': 'closed', 'confirmed': self.close_confirmed}
+        self._titlebar_cancel_press()
         self._cancel_drag_hover()
         # Parked docks are destroyed along with the tab they are put back into
         self.sync_os_window_docks()

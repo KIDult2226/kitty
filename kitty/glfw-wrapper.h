@@ -1773,6 +1773,7 @@ typedef bool (*GLFWdrawtextfun)(
     float y_offset,
     size_t right_margin,
     bool is_single_glyph);
+typedef void (*GLFWtitlebartabmousefun)(GLFWwindow *window, uint64_t tab_id, int button, int action, double x, double y, int mods);
 typedef char *(*GLFWcurrentselectionfun)(void);
 typedef bool (*GLFWhascurrentselectionfun)(void);
 typedef void (*GLFWclipboarddatafreefun)(void *data);
@@ -1979,6 +1980,14 @@ GFW_EXTERN glfwRemoveTimer_func glfwRemoveTimer_impl;
 typedef GLFWdrawtextfun (*glfwSetDrawTextFunction_func)(GLFWdrawtextfun);
 GFW_EXTERN glfwSetDrawTextFunction_func glfwSetDrawTextFunction_impl;
 #define glfwSetDrawTextFunction glfwSetDrawTextFunction_impl
+
+typedef GLFWtitlebartabmousefun (*glfwSetTitlebarTabMouseCallback_func)(GLFWtitlebartabmousefun);
+GFW_EXTERN glfwSetTitlebarTabMouseCallback_func glfwSetTitlebarTabMouseCallback_impl;
+#define glfwSetTitlebarTabMouseCallback glfwSetTitlebarTabMouseCallback_impl
+
+typedef GLFWdrawtextfun (*glfwSetDrawTextRegularFunction_func)(GLFWdrawtextfun);
+GFW_EXTERN glfwSetDrawTextRegularFunction_func glfwSetDrawTextRegularFunction_impl;
+#define glfwSetDrawTextRegularFunction glfwSetDrawTextRegularFunction_impl
 
 typedef GLFWcurrentselectionfun (*glfwSetCurrentSelectionCallback_func)(GLFWcurrentselectionfun);
 GFW_EXTERN glfwSetCurrentSelectionCallback_func glfwSetCurrentSelectionCallback_impl;
@@ -2667,6 +2676,10 @@ GFW_EXTERN glfwWaylandSetInitialWindowSizeCallback_func glfwWaylandSetInitialWin
 typedef void (*glfwWaylandRedrawCSDWindowTitle_func)(GLFWwindow*);
 GFW_EXTERN glfwWaylandRedrawCSDWindowTitle_func glfwWaylandRedrawCSDWindowTitle_impl;
 #define glfwWaylandRedrawCSDWindowTitle glfwWaylandRedrawCSDWindowTitle_impl
+
+typedef bool (*glfwWaylandSetTitlebarTabs_func)(GLFWwindow*, int, const char**, const uint64_t*, const uint32_t*, int, uint32_t, uint32_t, uint32_t);
+GFW_EXTERN glfwWaylandSetTitlebarTabs_func glfwWaylandSetTitlebarTabs_impl;
+#define glfwWaylandSetTitlebarTabs glfwWaylandSetTitlebarTabs_impl
 
 typedef bool (*glfwWaylandIsWindowFullyCreated_func)(GLFWwindow*);
 GFW_EXTERN glfwWaylandIsWindowFullyCreated_func glfwWaylandIsWindowFullyCreated_impl;

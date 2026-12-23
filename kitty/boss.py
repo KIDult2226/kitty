@@ -1616,6 +1616,10 @@ class Boss:
         if tm := self.os_window_map.get(os_window_id):
             tm.handle_tab_bar_mouse(x, y, button, modifiers, action)
 
+    def handle_titlebar_tab_mouse(self, os_window_id: int, tab_id: int, button: int, action: int, x: float, y: float, modifiers: int) -> None:
+        if tm := self.os_window_map.get(os_window_id):
+            tm.handle_titlebar_tab_mouse(tab_id, button, action, x, y, modifiers)
+
     def start_tab_drag(self, os_window_id: int, window_id: int, pixels: bytes, width: int, height: int) -> None:
         # A previous drag whose drop never reached _reset_drop_previews (failed transfer, dragged
         # tab closed, etc.) can leave stale pre-hover focus behind, discard it.

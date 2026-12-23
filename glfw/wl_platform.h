@@ -283,6 +283,19 @@ typedef struct _GLFWwindowWayland {
 
         uint32_t titlebar_color;
         bool use_custom_titlebar_color;
+
+        struct {
+            int count, active;
+            char **titles;
+            uint64_t *ids;
+            uint32_t *text_widths;
+            int *rect_left, *rect_width, *slot_index;
+            int add_left, add_width;
+            int shown_count, shown_start;
+            bool layout_valid;
+            int pressed_index;
+            uint32_t active_bg, active_fg, inactive_fg;
+        } tabs;
     } decorations;
 
     struct {
@@ -370,6 +383,8 @@ typedef struct _GLFWlibraryWayland {
         GLFWid window_id;
         struct wl_surface *surface;
         int button; // a GLFWTitlebarButton
+        uint64_t tab_id; // non-zero when tracking a titlebar tab press
+        bool is_tab;
         double x, y;
     } decoration_touch;
     struct wl_data_device_manager *dataDeviceManager;

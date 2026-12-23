@@ -38,6 +38,12 @@ load_glfw(const char* path) {
     *(void **) (&glfwSetDrawTextFunction_impl) = dlsym(handle, "glfwSetDrawTextFunction");
     if (glfwSetDrawTextFunction_impl == NULL) fail("Failed to load glfw function glfwSetDrawTextFunction with error: %s", dlerror());
 
+    *(void **) (&glfwSetTitlebarTabMouseCallback_impl) = dlsym(handle, "glfwSetTitlebarTabMouseCallback");
+    if (glfwSetTitlebarTabMouseCallback_impl == NULL) fail("Failed to load glfw function glfwSetTitlebarTabMouseCallback with error: %s", dlerror());
+
+    *(void **) (&glfwSetDrawTextRegularFunction_impl) = dlsym(handle, "glfwSetDrawTextRegularFunction");
+    if (glfwSetDrawTextRegularFunction_impl == NULL) fail("Failed to load glfw function glfwSetDrawTextRegularFunction with error: %s", dlerror());
+
     *(void **) (&glfwSetCurrentSelectionCallback_impl) = dlsym(handle, "glfwSetCurrentSelectionCallback");
     if (glfwSetCurrentSelectionCallback_impl == NULL) fail("Failed to load glfw function glfwSetCurrentSelectionCallback with error: %s", dlerror());
 
@@ -553,6 +559,9 @@ load_glfw(const char* path) {
 
     *(void **) (&glfwWaylandRedrawCSDWindowTitle_impl) = dlsym(handle, "glfwWaylandRedrawCSDWindowTitle");
     if (glfwWaylandRedrawCSDWindowTitle_impl == NULL) dlerror(); // clear error indicator
+
+    *(void **) (&glfwWaylandSetTitlebarTabs_impl) = dlsym(handle, "glfwWaylandSetTitlebarTabs");
+    if (glfwWaylandSetTitlebarTabs_impl == NULL) dlerror(); // clear error indicator
 
     *(void **) (&glfwWaylandIsWindowFullyCreated_impl) = dlsym(handle, "glfwWaylandIsWindowFullyCreated");
     if (glfwWaylandIsWindowFullyCreated_impl == NULL) dlerror(); // clear error indicator
