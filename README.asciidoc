@@ -1,3 +1,15 @@
+[IMPORTANT]
+.Y900 / 8E (SM8750) fork modifications
+====
+Maintained by KIDult2226; part of the Y900 / TB522FU Linux porting hub.
+
+*Universal*: touch tabs in kitty's Wayland CSD titlebar (GTK-style tap/double-tap/long-press/middle-click actions on the tab strip), working with kitty's existing tabs and Wayland client-side decorations.
+
+*Y900 / 8E (SM8750) specific*: built for the Y900 touch desktop; packaged as `kitty` in the local `[y900-local]` repository and updated from this repo's GitHub release `y900-20261223`.
+
+*Branch*: `y900/titlebar-tabs` (`4a8e41f`) · *Release*: https://github.com/KIDult2226/kitty/releases/tag/y900-20261223
+====
+
 = kitty - the fast, feature-rich, cross-platform, GPU based terminal
 
 If you live in the terminal, *kitty* is made for **you**!
