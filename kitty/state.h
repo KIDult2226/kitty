@@ -499,6 +499,7 @@ typedef struct LiveResizeInfo {
 
 typedef struct WindowChromeState {
     color_type color;
+    color_type content_bg;
     bool use_system_color;
     unsigned system_color;
     int background_blur;

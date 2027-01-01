@@ -3756,6 +3756,8 @@ class Boss:
             tm.apply_options()
         # Update colors
         theme_colors.on_config_reload()
+        for os_window_id in self.os_window_map:
+            set_os_window_chrome(os_window_id)
         for w in self.all_windows:
             if w.screen.color_profile.default_bg != bg_colors_before.get(w.id):
                 self.default_bg_changed_for(w.id)

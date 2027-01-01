@@ -2015,6 +2015,7 @@ intercept_cocoa_fullscreen(GLFWwindow *w) {
 static void
 init_window_chrome_state(WindowChromeState *s, color_type active_window_bg, float background_opacity) {
     zero_at_ptr(s);
+    s->content_bg = active_window_bg;
     const bool should_blur = background_opacity < 1.f && OPT(background_blur) > 0;
 #define SET_TCOL(val)                               \
     s->use_system_color = false;                    \
@@ -2074,7 +2075,8 @@ apply_window_chrome_state(GLFWwindow *w, WindowChromeState new_state, int width,
     }
     glfwSetWindowBlur(w, new_state.background_blur);
     if (global_state.is_wayland) {
-        if (glfwWaylandSetTitlebarColor) glfwWaylandSetTitlebarColor(w, new_state.color, new_state.use_system_color, new_state.background_opacity);
+        if (glfwWaylandSetTitlebarColor)
+            glfwWaylandSetTitlebarColor(w, new_state.color, new_state.content_bg, new_state.use_system_color, new_state.background_opacity);
     }
 #endif
 }

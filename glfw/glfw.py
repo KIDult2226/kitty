@@ -104,7 +104,7 @@ def generate_wrappers(glfw_header: str) -> None:
     void glfwWaylandActivateWindow(GLFWwindow *handle, const char *activation_token)
     const char* glfwWaylandMissingCapabilities(void)
     void glfwWaylandRunWithActivationToken(GLFWwindow *handle, GLFWactivationcallback cb, void *cb_data)
-    bool glfwWaylandSetTitlebarColor(GLFWwindow *handle, uint32_t color, bool use_system_color, float opacity)
+    bool glfwWaylandSetTitlebarColor(GLFWwindow *handle, uint32_t color, uint32_t content_bg, bool use_system_color, float opacity)
     void glfwWaylandSetTitlebarHidden(GLFWwindow *handle, bool hidden)
     void glfwWaylandSetInitialWindowSizeCallback(GLFWwaylandinitialsizefun callback)
     void glfwWaylandRedrawCSDWindowTitle(GLFWwindow *handle)

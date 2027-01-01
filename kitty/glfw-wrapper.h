@@ -2661,7 +2661,7 @@ typedef void (*glfwWaylandRunWithActivationToken_func)(GLFWwindow*, GLFWactivati
 GFW_EXTERN glfwWaylandRunWithActivationToken_func glfwWaylandRunWithActivationToken_impl;
 #define glfwWaylandRunWithActivationToken glfwWaylandRunWithActivationToken_impl
 
-typedef bool (*glfwWaylandSetTitlebarColor_func)(GLFWwindow*, uint32_t, bool, float);
+typedef bool (*glfwWaylandSetTitlebarColor_func)(GLFWwindow*, uint32_t, uint32_t, bool, float);
 GFW_EXTERN glfwWaylandSetTitlebarColor_func glfwWaylandSetTitlebarColor_impl;
 #define glfwWaylandSetTitlebarColor glfwWaylandSetTitlebarColor_impl
 

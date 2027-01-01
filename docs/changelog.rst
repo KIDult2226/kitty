@@ -125,6 +125,14 @@ Detailed list of changes
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- Wayland CSD: Remove the fade from the top terminal row and add a rounded
+  window border that follows kitty's current background color and opacity.
+
+- Wayland CSD: Fuse the active titlebar tab with the terminal background
+  using a connected flared-foot silhouette, align tab labels and all button
+  icons on a single vertical centerline, soften circular button fills, and
+  keep titlebar colors synced on config reloads (such as matugen updates).
+
 - A new :ac:`clear_bell_indicators` action to clear the bell indicators of all
   windows, or windows matching an expression, without needing to focus them.
   This also dismisses system attention requests on macOS and X11 (:iss:`10916`)

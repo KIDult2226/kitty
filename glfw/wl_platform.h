@@ -248,7 +248,8 @@ typedef struct _GLFWwindowWayland {
         _GLFWCSDSurface focus;
 
         _GLFWWaylandCSDSurface titlebar, shadow_left, shadow_right, shadow_top, shadow_bottom, shadow_upper_left, shadow_upper_right, shadow_lower_left,
-            shadow_lower_right;
+            shadow_lower_right, border_top, border_left, border_right, border_bottom, border_upper_left, border_upper_right, border_lower_left,
+            border_lower_right;
 
         struct {
             uint8_t *data;
@@ -260,6 +261,10 @@ typedef struct _GLFWwindowWayland {
             bool focused;
             double fscale;
             WaylandWindowState toplevel_states;
+            uint32_t titlebar_background;
+            uint32_t titlebar_content_bg;
+            double titlebar_opacity;
+            bool has_rendered_palette;
         } for_window_state;
 
         struct {
@@ -282,6 +287,7 @@ typedef struct _GLFWwindowWayland {
         monotonic_t last_click_on_top_decoration_at;
 
         uint32_t titlebar_color;
+        uint32_t titlebar_content_bg;
         float titlebar_opacity;
         bool titlebar_color_is_set, titlebar_use_system_color;
 
@@ -296,6 +302,8 @@ typedef struct _GLFWwindowWayland {
             int shown_count, shown_start;
             bool layout_valid;
             int pressed_index, hovered_index;
+            int close_hovered_index, close_mouse_pressed_index, close_touch_pressed_index;
+            uint64_t close_mouse_pressed_id, close_touch_pressed_id;
             uint32_t active_bg, active_fg, inactive_fg;
         } tabs;
     } decorations;
@@ -386,7 +394,7 @@ typedef struct _GLFWlibraryWayland {
         struct wl_surface *surface;
         int button; // a GLFWTitlebarButton
         uint64_t tab_id; // non-zero when tracking a titlebar tab press
-        bool is_tab;
+        bool is_tab, is_tab_close;
         double x, y;
     } decoration_touch;
     struct wl_data_device_manager *dataDeviceManager;
