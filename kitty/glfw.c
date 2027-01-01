@@ -2074,7 +2074,7 @@ apply_window_chrome_state(GLFWwindow *w, WindowChromeState new_state, int width,
     }
     glfwSetWindowBlur(w, new_state.background_blur);
     if (global_state.is_wayland) {
-        if (glfwWaylandSetTitlebarColor) glfwWaylandSetTitlebarColor(w, new_state.color, new_state.use_system_color);
+        if (glfwWaylandSetTitlebarColor) glfwWaylandSetTitlebarColor(w, new_state.color, new_state.use_system_color, new_state.background_opacity);
     }
 #endif
 }

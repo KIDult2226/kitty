@@ -3132,10 +3132,10 @@ glfwDBusMonitorSessionState(GLFWDBussessionstatefun callback) {
 }
 
 GLFWAPI bool
-glfwWaylandSetTitlebarColor(GLFWwindow *handle, uint32_t color, bool use_system_color) {
+glfwWaylandSetTitlebarColor(GLFWwindow *handle, uint32_t color, bool use_system_color, float opacity) {
     _GLFWwindow *window = (_GLFWwindow *)handle;
     if (!window->wl.decorations.serverSide) {
-        csd_set_titlebar_color(window, color, use_system_color);
+        csd_set_titlebar_color(window, color, use_system_color, opacity);
         return true;
     }
     return false;

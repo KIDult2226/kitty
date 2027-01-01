@@ -35,6 +35,7 @@ static const uint SKIP_TEXT_FLAG = 0x80000000u;
 
 struct VertexOutput {
     float4 position : SV_Position;
+    float viewport_row;
 
     float3 background;
     float4 effective_background_premul;
@@ -153,6 +154,11 @@ vertex_main(
 
     BackgroundOutput bo = compute_background(colors, sprite_idx, is_selected, instance_id, vertex_id);
     vo.position = bo.position;
+    // Interpolate a top-relative row coordinate. This follows the same
+    // top-to-bottom corner order as cell_pos_map in background.slang, without
+    // depending on backend-specific fragment SV_Position origins.
+    const float vertex_row_position = (vertex_id == 1u || vertex_id == 2u) ? 1.0 : 0.0;
+    vo.viewport_row = float(instance_id / crd.columns) + crd.row_offset + vertex_row_position;
     float3 background_rgb = bo.background_rgb;
     float3 foreground = bo.foreground;
     uint fg_as_uint = bo.fg_as_uint;
@@ -328,6 +334,12 @@ fragment_main(VertexOutput vo, uniform float text_contrast, uniform float text_g
             vo.decoration_fg,
             vo.cursor_color_premult,
             vo.effective_text_alpha);
+        // Fade only the foreground contribution over the first visible cell
+        // row. This is applied after text/decorations are premultiplied so RGB
+        // and alpha stay in sync; the cell background remains unchanged.
+        float fade = clamp(vo.viewport_row, 0.0, 1.0);
+        fade = fade * fade * (3.0 - 2.0 * fade);
+        text_fg_premul *= fade;
         if (ONLY_FOREGROUND) ans_premul = text_fg_premul;
         else ans_premul = alpha_blend_premul(text_fg_premul, ans_premul);
     }

@@ -258,8 +258,9 @@ csd_initialize_metrics(_GLFWwindow *window) {
 // All geometry is in logical pixels; coverage is evaluated in buffer pixels.
 static uint32_t
 coverage_pixel(uint32_t color, double coverage) {
-    unsigned a = (unsigned)(255 * fmax(0, fmin(1, coverage)));
-    return ARGB(a, R(color) * a / 255, G(color) * a / 255, B(color) * a / 255);
+    coverage = fmax(0, fmin(1, coverage));
+    return ARGB((unsigned)round(A(color) * coverage), (unsigned)round(R(color) * coverage), (unsigned)round(G(color) * coverage),
+                (unsigned)round(B(color) * coverage));
 }
 
 static double
@@ -275,8 +276,70 @@ blend_colors(uint32_t a, uint32_t b, double t) {
     return ARGB(255u, (unsigned)(R(a) * (1 - t) + R(b) * t), (unsigned)(G(a) * (1 - t) + G(b) * t), (unsigned)(B(a) * (1 - t) + B(b) * t));
 }
 
+static double
+clamped_opacity(double opacity) {
+    return fmax(0, fmin(1, opacity));
+}
+
+static uint32_t
+premultiplied_color(uint32_t color, double opacity) {
+    const unsigned alpha = (unsigned)round(A(color) * clamped_opacity(opacity));
+    return ARGB(alpha, R(color) * alpha / 255, G(color) * alpha / 255, B(color) * alpha / 255);
+}
+
+// Composite an unpremultiplied source color over a premultiplied destination.
+static uint32_t
+source_over(uint32_t under, uint32_t over, double opacity) {
+    const double sa = clamped_opacity(opacity);
+    const double inv = 1.0 - sa;
+    const double da = A(under) / 255.0;
+    const unsigned alpha = (unsigned)round(255.0 * (sa + da * inv));
+    const unsigned red = (unsigned)round(R(over) * sa + R(under) * inv);
+    const unsigned green = (unsigned)round(G(over) * sa + G(under) * inv);
+    const unsigned blue = (unsigned)round(B(over) * sa + B(under) * inv);
+    return ARGB(MIN(alpha, 255u), MIN(red, 255u), MIN(green, 255u), MIN(blue, 255u));
+}
+
+static uint32_t
+straight_color(uint32_t premultiplied) {
+    const unsigned alpha = A(premultiplied);
+    if (!alpha) return 0;
+    return ARGB(alpha, MIN(255u, R(premultiplied) * 255u / alpha), MIN(255u, G(premultiplied) * 255u / alpha),
+                MIN(255u, B(premultiplied) * 255u / alpha));
+}
+
+static double
+linear_channel(uint32_t value) {
+    const double srgb = value / 255.0;
+    return srgb <= .04045 ? srgb / 12.92 : pow((srgb + .055) / 1.055, 2.4);
+}
+
+static double
+color_luminance(uint32_t color) {
+    return .2126 * linear_channel(R(color)) + .7152 * linear_channel(G(color)) + .0722 * linear_channel(B(color));
+}
+
+static uint32_t
+contrasting_text_color(uint32_t background) {
+    const double luminance = color_luminance(background);
+    const double contrast_with_white = 1.05 / (luminance + .05);
+    const double contrast_with_black = (luminance + .05) / .05;
+    return contrast_with_white >= contrast_with_black ? 0xffffffffu : 0xff000000u;
+}
+
+// Return the straight-alpha color corresponding to a base surface and one tint
+// overlay. draw_text() premultiplies its background argument before storing it.
+static uint32_t
+composited_color(uint32_t base, double base_opacity, uint32_t overlay, double overlay_opacity, double shadow_opacity) {
+    uint32_t p = premultiplied_color(base, base_opacity);
+    if (shadow_opacity > 0) p = source_over(p, 0xff000000u, shadow_opacity);
+    return straight_color(source_over(p, overlay, overlay_opacity));
+}
+
 typedef struct {
     uint32_t bg, fg, button, hovered_button, pressed_button;
+    double opacity;
+    bool dark;
 } TitlebarColors;
 
 static TitlebarColors
@@ -286,15 +349,14 @@ titlebar_colors(_GLFWwindow *window) {
     const GLFWColorScheme appearance = glfwGetCurrentSystemColorTheme(false);
     bool dark = appearance == GLFW_COLOR_SCHEME_DARK;
     ans.bg = dark ? dark_bg : light_bg;
-    if (decs.use_custom_titlebar_color || appearance == GLFW_COLOR_SCHEME_NO_PREFERENCE) {
-        // When using system colors and the desktop has no preference, follow
-        // the background color of the active kitty window.
+    if (decs.titlebar_color_is_set && (!decs.titlebar_use_system_color || appearance == GLFW_COLOR_SCHEME_NO_PREFERENCE)) {
+        // Use the active kitty window background for `background` and keep
+        // explicit custom colors; `system` follows the desktop preference.
         const uint32_t color = 0xff000000 | (decs.titlebar_color & 0xffffff);
-        dark = .2126 * R(color) + .7152 * G(color) + .0722 * B(color) < 128;
-        ans.bg = decs.use_custom_titlebar_color ? color : (dark ? dark_bg : light_bg);
+        ans.bg = color;
     }
-    const bool focused = window->id == _glfw.focusedWindowId;
-    ans.fg = dark ? (focused ? 0xffeeeeee : 0xffaaaaaa) : (focused ? 0xff333333 : 0xff888888);
+    dark = color_luminance(ans.bg) < .18;
+    ans.fg = contrasting_text_color(ans.bg);
     // Button backgrounds are tints of the titlebar background so that they
     // fit in with custom titlebar colors as well.
     static const double dark_tints[3] = {.116, .232, .31}, light_tints[3] = {.09, .187, .277};
@@ -303,6 +365,8 @@ titlebar_colors(_GLFWwindow *window) {
     ans.button = blend_colors(ans.bg, tint, tints[0]);
     ans.hovered_button = blend_colors(ans.bg, tint, tints[1]);
     ans.pressed_button = blend_colors(ans.bg, tint, tints[2]);
+    ans.opacity = decs.titlebar_color_is_set ? clamped_opacity(decs.titlebar_opacity) : 1.0;
+    ans.dark = dark;
     return ans;
 }
 
@@ -444,8 +508,8 @@ render_titlebar_button(
     GLFWTitlebarButton which,
     bool maximized,
     uint32_t fill,
-    uint32_t fg,
-    uint32_t bg) {
+    double fill_opacity,
+    uint32_t fg) {
     for (int y = 0; y < height; y++)
         for (int x = left; x < left + slot; x++) {
             const double lx = (x + .5 - left - slot / 2.) / scale, ly = (y + .5 - height / 2.) / scale;
@@ -462,7 +526,9 @@ render_titlebar_button(
                 } break;
             }
             const double ink = (.5 - d) * scale + .5;
-            pixels[y * width + x] = blend_colors(bg, blend_colors(fill, fg, ink), coverage);
+            uint32_t *pixel = pixels + y * width + x;
+            *pixel = source_over(*pixel, fill, coverage * fill_opacity);
+            if (ink > 0) *pixel = source_over(*pixel, fg, coverage * ink);
         }
 }
 
@@ -493,7 +559,7 @@ render_titlebar_corners(_GLFWwindow *window, uint32_t *pixels, int width, int he
 }
 
 static void
-render_titlebar_pill(uint32_t *pixels, int width, int height, int x, int y, int w, int h, double radius, uint32_t color, uint32_t bg) {
+render_titlebar_pill(uint32_t *pixels, int width, int height, int x, int y, int w, int h, double radius, uint32_t color, double opacity) {
     if (w <= 0 || h <= 0) return;
     const int x0 = MAX(0, x), x1 = MIN(width, x + w);
     const int y0 = MAX(0, y), y1 = MIN(height, y + h);
@@ -507,7 +573,8 @@ render_titlebar_pill(uint32_t *pixels, int width, int height, int x, int y, int 
             const double d = hypot(ox, oy) + fmin(fmax(dx, dy), 0) - radius;
             const double cov = fmax(0, fmin(1, .5 - d));
             if (cov <= 0) continue;
-            pixels[py * width + px] = blend_colors(bg, color, cov);
+            uint32_t *pixel = pixels + py * width + px;
+            *pixel = source_over(*pixel, color, cov * opacity);
         }
     }
 }
@@ -522,7 +589,8 @@ compute_titlebar_tabs_layout(_GLFWwindow *window, int width, int height, double 
     }
     t->add_left = 0;
     t->add_width = 0;
-    if (t->count <= 0 || width <= 0 || height <= 0 || scale <= 0) return;
+    t->shown_start = t->shown_count = 0;
+    if (!t->enabled || width <= 0 || height <= 0 || scale <= 0) return;
     const int slot = MAX(1, (int)round(36 * scale));
     const int pad = MAX(0, MIN((int)round(6 * scale), (width - slot) / 2));
     PlacedTitlebarButton buttons[TITLEBAR_BUTTON_COUNT];
@@ -530,48 +598,65 @@ compute_titlebar_tabs_layout(_GLFWwindow *window, int width, int height, double 
     layout_titlebar_buttons(window, width, slot, pad, buttons, &margin, &left_margin, &right_margin);
     const int gap = MAX(1, (int)round(2 * scale));
     const int hpad = MAX(2, (int)round(14 * scale));
-    int add_w = (int)round(36 * scale);
+    const int nominal_add_w = MAX(1, (int)round(36 * scale));
+    const int minimum_add_w = MAX(1, (int)round(24 * scale));
     const int min_w = MAX(8, (int)round(64 * scale));
     const int max_w = MAX(min_w, (int)round(220 * scale));
-    const int n = t->count;
     const int avail = width - left_margin - right_margin;
-    if (avail <= gap + min_w) return;
-    const bool show_add = avail >= add_w + gap + min_w;
-    const int tabs_avail = avail - (show_add ? add_w + gap : 0);
-    int *widths = calloc(n, sizeof(int));
-    if (!widths) return;
-    long long desired_total = 0;
-    for (int i = 0; i < n; i++) {
-        long long ww = (t->text_widths ? t->text_widths[i] : 0) + 2 * hpad;
-        if (ww < min_w) ww = min_w;
-        if (ww > max_w) ww = max_w;
-        widths[i] = (int)ww;
-        desired_total += ww;
+    if (avail <= 0) return;
+
+    // The new-tab button owns the leading slot. Keep it when it can remain
+    // readable, even if that leaves too little room for a tab.
+    const bool show_add = avail >= minimum_add_w;
+    const int add_w = show_add ? MIN(nominal_add_w, avail) : 0;
+    if (show_add) {
+        t->add_left = left_margin;
+        t->add_width = add_w;
     }
-    int shown_count = n, shown_start = 0;
-    long long gaps_total = (long long)gap * MAX(0, n - 1);
-    if (desired_total + gaps_total > tabs_avail) {
-        long long room = tabs_avail - gaps_total;
-        if (room >= (long long)n * min_w) {
-            long long extra_desired = desired_total - (long long)n * min_w;
-            long long extra_room = room - (long long)n * min_w;
-            if (extra_desired > 0) {
-                for (int i = 0; i < n; i++)
-                    widths[i] = min_w + (int)((long long)(widths[i] - min_w) * extra_room / extra_desired);
+    int tabs_left = left_margin + add_w;
+    int tabs_avail = width - right_margin - tabs_left;
+    if (show_add && t->count > 0 && tabs_avail > 0) {
+        tabs_left += gap;
+        tabs_avail = MAX(0, tabs_avail - gap);
+    }
+
+    const int n = t->count;
+    int shown_count = 0, shown_start = 0;
+    int *widths = n > 0 && tabs_avail > 0 ? calloc(n, sizeof(int)) : NULL;
+    if (n > 0 && tabs_avail > 0 && !widths) return;
+    long long desired_total = 0;
+    if (n > 0 && tabs_avail > 0) {
+        for (int i = 0; i < n; i++) {
+            long long ww = (t->text_widths ? t->text_widths[i] : 0) + 2 * hpad;
+            if (ww < min_w) ww = min_w;
+            if (ww > max_w) ww = max_w;
+            widths[i] = (int)ww;
+            desired_total += ww;
+        }
+        shown_count = n;
+        long long gaps_total = (long long)gap * MAX(0, n - 1);
+        if (desired_total + gaps_total > tabs_avail) {
+            long long room = tabs_avail - gaps_total;
+            if (room >= (long long)n * min_w) {
+                long long extra_desired = desired_total - (long long)n * min_w;
+                long long extra_room = room - (long long)n * min_w;
+                if (extra_desired > 0) {
+                    for (int i = 0; i < n; i++)
+                        widths[i] = min_w + (int)((long long)(widths[i] - min_w) * extra_room / extra_desired);
+                }
+            } else {
+                int can_show = (int)((tabs_avail + gap) / (min_w + gap));
+                can_show = MIN(can_show, n);
+                shown_count = MAX(0, can_show);
+                if (shown_count > 0 && t->active >= 0 && t->active < n) shown_start = t->active - shown_count / 2;
+                if (shown_start < 0) shown_start = 0;
+                if (shown_start + shown_count > n) shown_start = n - shown_count;
+                for (int i = 0; i < n; i++) widths[i] = min_w;
             }
-        } else {
-            int can_show = (int)((tabs_avail + gap) / (min_w + gap));
-            if (can_show < 1) can_show = 1;
-            if (can_show > n) can_show = n;
-            shown_count = can_show;
-            if (t->active >= 0 && t->active < n) shown_start = t->active - shown_count / 2;
-            if (shown_start < 0) shown_start = 0;
-            if (shown_start + shown_count > n) shown_start = n - shown_count;
-            for (int i = 0; i < n; i++) widths[i] = min_w;
         }
     }
-    int x = left_margin;
-    const int tabs_end = left_margin + tabs_avail;
+    int x = tabs_left;
+    const int tabs_end = tabs_left + tabs_avail;
     for (int i = shown_start; i < shown_start + shown_count; i++) {
         int ww = widths[i];
         if (x + ww > tabs_end) ww = tabs_end - x;
@@ -579,10 +664,6 @@ compute_titlebar_tabs_layout(_GLFWwindow *window, int width, int height, double 
         t->rect_left[i] = x;
         t->rect_width[i] = ww;
         x += ww + gap;
-    }
-    if (show_add && x + add_w <= width - right_margin) {
-        t->add_left = x;
-        t->add_width = add_w;
     }
     t->shown_start = shown_start;
     t->shown_count = shown_count;
@@ -593,7 +674,7 @@ compute_titlebar_tabs_layout(_GLFWwindow *window, int width, int height, double 
 static int
 titlebar_tab_slot_at(_GLFWwindow *window, double sx, double sy) {
     if (sy < 0 || sy >= decs.metrics.visible_titlebar_height) return -1;
-    if (decs.tabs.count <= 0 || decs.for_window_state.fscale <= 0) return -1;
+    if (!decs.tabs.enabled || decs.for_window_state.fscale <= 0) return -1;
     if (!decs.tabs.layout_valid) {
         if (decs.titlebar.buffer.width <= 0 || decs.titlebar.buffer.height <= 0) return -1;
         compute_titlebar_tabs_layout(window, decs.titlebar.buffer.width, decs.titlebar.buffer.height, decs.for_window_state.fscale);
@@ -625,7 +706,7 @@ send_titlebar_tab_event(_GLFWwindow *window, uint64_t tab_id, int button, int ac
 static void
 render_titlebar_tabs(_GLFWwindow *window, uint32_t *pixels, int width, int height, double scale, const TitlebarColors *colors) {
     __typeof__(decs.tabs) *t = &decs.tabs;
-    if (t->count <= 0) return;
+    if (!t->enabled) return;
     const int margin_y = MAX(1, (int)round(4 * scale));
     const int pill_top = margin_y;
     const int pill_h = height - 2 * margin_y;
@@ -633,18 +714,22 @@ render_titlebar_tabs(_GLFWwindow *window, uint32_t *pixels, int width, int heigh
     const double radius = fmin(8 * scale, pill_h / 2.0);
     const int hpad = MAX(2, (int)round(14 * scale));
     const GLFWdrawtextfun draw_text = _glfw.callbacks.draw_text_regular ? _glfw.callbacks.draw_text_regular : _glfw.callbacks.draw_text;
-    // GTK/libadwaita style tabs: flat inactive tabs, subtle raised active tab,
-    // regular weight text, no accent fills.
-    const uint32_t active_bg = blend_colors(colors->bg, 0xffffffffu, .14);
+    // GTK/libadwaita style tabs: a quiet raised active surface, restrained
+    // hover feedback and no saturated accent fill.
+    const uint32_t tint = colors->dark ? 0xffffffffu : 0xff000000u;
     const uint32_t muted_fg = blend_colors(colors->fg, colors->bg, .42);
     for (int i = 0; i < t->count; i++) {
         const int left = t->rect_left[i], w = t->rect_width[i];
         if (w <= 0) continue;
         const bool active = i == t->active;
-        uint32_t bg = active ? active_bg : colors->bg;
-        const uint32_t fg = active ? colors->fg : muted_fg;
-        if (t->pressed_index == i) bg = active ? blend_colors(active_bg, colors->bg, .22) : blend_colors(colors->bg, 0xffffffffu, .08);
-        if (bg != colors->bg) render_titlebar_pill(pixels, width, height, left, pill_top, w, pill_h, radius, bg, colors->bg);
+        const bool hovered = t->hovered_index == i;
+        const bool pressed = t->pressed_index == i;
+        double surface_opacity = active ? (colors->dark ? .13 : .07) : (hovered ? (colors->dark ? .07 : .045) : 0.0);
+        if (pressed) surface_opacity = colors->dark ? .22 : .15;
+        if (active) render_titlebar_pill(pixels, width, height, left, pill_top + 1, w, pill_h, radius, 0xff000000u, .13);
+        if (surface_opacity > 0) render_titlebar_pill(pixels, width, height, left, pill_top, w, pill_h, radius, tint, surface_opacity);
+        const uint32_t bg = composited_color(colors->bg, colors->opacity, tint, surface_opacity, active ? .13 : 0.0);
+        const uint32_t fg = active ? contrasting_text_color(bg) : muted_fg;
         if (draw_text && t->titles && t->titles[i]) {
             const int tx = left + hpad, right = left + w - hpad;
             if (right > tx + 1) {
@@ -656,8 +741,10 @@ render_titlebar_tabs(_GLFWwindow *window, uint32_t *pixels, int width, int heigh
     if (t->add_width > 0) {
         const int left = t->add_left, w = t->add_width;
         const bool pressed = t->pressed_index == t->count;
-        const uint32_t bg = pressed ? blend_colors(colors->bg, 0xffffffffu, .10) : colors->bg;
-        if (pressed) render_titlebar_pill(pixels, width, height, left, pill_top, w, pill_h, radius, bg, colors->bg);
+        const bool hovered = t->hovered_index == t->count;
+        const double surface_opacity = pressed ? (colors->dark ? .22 : .15) : (hovered ? (colors->dark ? .07 : .045) : 0.0);
+        const uint32_t bg = composited_color(colors->bg, colors->opacity, tint, surface_opacity, 0.0);
+        if (surface_opacity > 0) render_titlebar_pill(pixels, width, height, left, pill_top, w, pill_h, radius, tint, surface_opacity);
         if (draw_text) {
             uint8_t *buf = (uint8_t *)pixels + (size_t)pill_top * (size_t)width * 4;
             draw_text((GLFWwindow *)window, "+", pressed ? colors->fg : muted_fg, bg, buf, width, pill_h, left, 0, width - left - w, false);
@@ -675,7 +762,8 @@ render_title_bar(_GLFWwindow *window, bool to_front_buffer) {
     const bool docked = window->wl.current.toplevel_states & TOPLEVEL_STATE_DOCKED;
     const bool maximized = window->wl.current.toplevel_states & TOPLEVEL_STATE_MAXIMIZED;
     const TitlebarColors colors = titlebar_colors(window);
-    for (int i = 0; i < width * height; i++) pixels[i] = colors.bg;
+    const uint32_t surface_bg = premultiplied_color(colors.bg, colors.opacity);
+    for (int i = 0; i < width * height; i++) pixels[i] = surface_bg;
 
     const int slot = MAX(1, (int)round(36 * scale));
     const int pad = MAX(0, MIN((int)round(6 * scale), (width - slot) / 2));
@@ -684,11 +772,12 @@ render_title_bar(_GLFWwindow *window, bool to_front_buffer) {
     const unsigned num_buttons = layout_titlebar_buttons(window, width, slot, pad, buttons, &margin, &left_margin, &right_margin);
     (void)left_margin;
     (void)right_margin;
-    if (decs.tabs.count > 0) {
+    if (decs.tabs.enabled) {
         compute_titlebar_tabs_layout(window, width, height, scale);
         render_titlebar_tabs(window, pixels, width, height, scale, &colors);
     } else if (width > 2 * margin && window->wl.title && _glfw.callbacks.draw_text)
-        _glfw.callbacks.draw_text((GLFWwindow *)window, window->wl.title, colors.fg, colors.bg, (uint8_t *)pixels, width, height, margin, 0, margin, false);
+        _glfw.callbacks.draw_text((GLFWwindow *)window, window->wl.title, colors.fg, ARGB((unsigned)round(colors.opacity * 255), R(colors.bg), G(colors.bg), B(colors.bg)),
+                                  (uint8_t *)pixels, width, height, margin, 0, margin, false);
 
     decs.minimize.width = decs.maximize.width = decs.close.width = 0;
     for (unsigned i = 0; i < num_buttons; i++) {
@@ -698,13 +787,20 @@ render_title_bar(_GLFWwindow *window, bool to_front_buffer) {
         state->left = buttons[i].left;
         state->width = slot;
         uint32_t fill = colors.button;
-        if (state->hovered) fill = decs.pressed_button == (int)buttons[i].which ? colors.pressed_button : colors.hovered_button;
+        double fill_opacity = .11;
+        if (state->hovered) {
+            const bool pressed = decs.pressed_button == (int)buttons[i].which;
+            fill = pressed ? colors.pressed_button : colors.hovered_button;
+            fill_opacity = pressed ? .29 : .20;
+        }
         // The geometry of the buttons after this one is not set yet, but
         // buttons do not overlap, so only this button can contain the touch
         if (decoration_touch.active && decoration_touch.window_id == window->id && decoration_touch.button == (int)buttons[i].which &&
-            titlebar_button_at(window, decoration_touch.x, decoration_touch.y) == buttons[i].which)
+            titlebar_button_at(window, decoration_touch.x, decoration_touch.y) == buttons[i].which) {
             fill = colors.pressed_button;
-        render_titlebar_button(pixels, width, height, buttons[i].left, slot, scale, buttons[i].which, maximized, fill, colors.fg, colors.bg);
+            fill_opacity = .29;
+        }
+        render_titlebar_button(pixels, width, height, buttons[i].left, slot, scale, buttons[i].which, maximized, fill, fill_opacity, colors.fg);
     }
     if (!decs.close.width) decs.close.hovered = false;
     if (!decs.maximize.width) decs.maximize.hovered = false;
@@ -1057,6 +1153,7 @@ csd_free_titlebar_tabs(_GLFWwindow *window) {
     free(t->rect_width);
     memset(t, 0, sizeof(*t));
     t->pressed_index = -1;
+    t->hovered_index = -1;
 }
 
 bool
@@ -1065,12 +1162,14 @@ csd_set_titlebar_tabs(_GLFWwindow *window, int count, const char **titles, const
     csd_free_titlebar_tabs(window);
     if (count < 0) count = 0;
     if (count > 64) count = 64;
+    t->enabled = true;
     t->count = count;
     t->active = (active >= 0 && active < count) ? active : 0;
     t->active_bg = active_bg & 0xffffffu;
     t->active_fg = active_fg & 0xffffffu;
     t->inactive_fg = inactive_fg & 0xffffffu;
     t->pressed_index = -1;
+    t->hovered_index = -1;
     if (count > 0) {
         t->titles = calloc(count, sizeof(char *));
         t->ids = calloc(count, sizeof(uint64_t));
@@ -1088,6 +1187,8 @@ csd_set_titlebar_tabs(_GLFWwindow *window, int count, const char **titles, const
         }
     }
     t->layout_valid = false;
+    if (decs.focus == CSD_titlebar)
+        t->hovered_index = titlebar_tab_slot_at(window, window->wl.allCursorPosX, window->wl.allCursorPosY);
     return true;
 }
 
@@ -1143,10 +1244,13 @@ csd_set_window_geometry(_GLFWwindow *window, int32_t *width, int32_t *height) {
 }
 
 bool
-csd_set_titlebar_color(_GLFWwindow *window, uint32_t color, bool use_system_color) {
-    bool use_custom_color = !use_system_color;
-    decs.use_custom_titlebar_color = use_custom_color;
+csd_set_titlebar_color(_GLFWwindow *window, uint32_t color, bool use_system_color, float opacity) {
+    decs.titlebar_color_is_set = true;
+    decs.titlebar_use_system_color = use_system_color;
     decs.titlebar_color = color;
+    // The titlebar follows the effective window opacity: this already accounts
+    // for compositor support and forced-opaque fullscreen states.
+    decs.titlebar_opacity = (float)clamped_opacity(opacity);
     return csd_change_title(window);
 }
 
@@ -1225,6 +1329,16 @@ update_hovered_button(_GLFWwindow *window) {
 }
 
 static bool
+update_hovered_tab(_GLFWwindow *window) {
+    const int hovered = decs.focus == CSD_titlebar ? titlebar_tab_slot_at(window, x, y) : -1;
+    if (decs.tabs.hovered_index != hovered) {
+        decs.tabs.hovered_index = hovered;
+        decs.titlebar_needs_update = true;
+    }
+    return hovered >= 0;
+}
+
+static bool
 has_hovered_button(_GLFWwindow *window) {
     return decs.minimize.hovered || decs.maximize.hovered || decs.close.hovered;
 }
@@ -1240,6 +1354,10 @@ handle_pointer_leave(_GLFWwindow *window, struct wl_surface *surface) {
         c(minimize);
         c(maximize);
         c(close);
+        if (decs.tabs.hovered_index >= 0) {
+            decs.tabs.hovered_index = -1;
+            decs.titlebar_needs_update = true;
+        }
     }
 #undef c
     if (decs.tabs.pressed_index >= 0) {
@@ -1265,7 +1383,10 @@ handle_pointer_move(_GLFWwindow *window) {
                 if (tid != UINT64_MAX) send_titlebar_tab_event(window, tid, -1, 0, x, y, _glfw.wl.xkb.states.modifiers);
             } else if (decs.dragging) {
                 if (window->wl.xdg.toplevel) xdg_toplevel_move(window->wl.xdg.toplevel, _glfw.wl.seat, _glfw.wl.pointer_serial);
-            } else if (update_hovered_button(window)) cursorShape = GLFW_POINTER_CURSOR;
+            } else {
+                const bool hovered_tab = update_hovered_tab(window);
+                if (update_hovered_button(window) || hovered_tab) cursorShape = GLFW_POINTER_CURSOR;
+            }
         } break;
         case CSD_shadow_top: cursorShape = GLFW_N_RESIZE_CURSOR; break;
         case CSD_shadow_bottom: cursorShape = GLFW_S_RESIZE_CURSOR; break;
@@ -1332,6 +1453,7 @@ handle_pointer_button(_GLFWwindow *window, uint32_t button, uint32_t state) {
                     const int pressed = decs.tabs.pressed_index;
                     decs.tabs.pressed_index = -1;
                     decs.titlebar_needs_update = true;
+                    update_hovered_tab(window);
                     const uint64_t tid = titlebar_slot_id(window, pressed);
                     if (tid != UINT64_MAX) {
                         const int now = titlebar_tab_slot_at(window, x, y);

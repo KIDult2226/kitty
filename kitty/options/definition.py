@@ -3494,17 +3494,17 @@ agr('os', 'OS specific tweaks')
 
 opt(
     'wayland_titlebar_color',
-    'system',
+    'background',
     option_type='titlebar_color',
     ctype='uint',
     long_text="""
 The color of the kitty window's titlebar on Wayland systems with client
-side window decorations such as GNOME. A value of :code:`system` means to use
-the default system colors, following the desktop light/dark preference. If the
-desktop has no preference, the titlebar follows the background color of the
-currently active kitty window. A value of :code:`background` means to always use the
-background color of the currently active kitty window and finally you can use an
-arbitrary color, such as :code:`#12af59` or :code:`red`.
+side window decorations such as GNOME. On the Y900 fork, the default value
+of :code:`background` follows the background color of the currently active
+kitty window so the titlebar blends with the terminal. A value of
+:code:`system` uses the desktop light/dark preference (and follows kitty's
+background if the desktop has no preference). You can also use an arbitrary
+color, such as :code:`#12af59` or :code:`red`.
 
 The titlebar font, its size, the placement of the buttons and the actions
 performed when clicking on the titlebar are read from the GNOME desktop settings,

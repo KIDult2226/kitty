@@ -38,6 +38,11 @@ class TestConfParsing(BaseTest):
     def test_font_size_clamping(self):
         font_size_clamping(self)
 
+    def test_wayland_titlebar_defaults_to_background(self):
+        from kitty.options.types import defaults
+
+        self.ae(defaults.wayland_titlebar_color, 1)
+
     def test_patch_global_special_colors(self):
         from kitty.fast_data_types import patch_global_colors
 

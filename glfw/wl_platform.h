@@ -282,9 +282,11 @@ typedef struct _GLFWwindowWayland {
         monotonic_t last_click_on_top_decoration_at;
 
         uint32_t titlebar_color;
-        bool use_custom_titlebar_color;
+        float titlebar_opacity;
+        bool titlebar_color_is_set, titlebar_use_system_color;
 
         struct {
+            bool enabled;
             int count, active;
             char **titles;
             uint64_t *ids;
@@ -293,7 +295,7 @@ typedef struct _GLFWwindowWayland {
             int add_left, add_width;
             int shown_count, shown_start;
             bool layout_valid;
-            int pressed_index;
+            int pressed_index, hovered_index;
             uint32_t active_bg, active_fg, inactive_fg;
         } tabs;
     } decorations;
