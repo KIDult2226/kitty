@@ -1,0 +1,96 @@
+# Maintainer: KIDult2226
+# Dual-arch (x86_64 + aarch64) fork of kitty 0.51.1 (KIDult2226/kitty master):
+# touch-first tab strip drawn inside the Wayland client-side titlebar.
+# tap switches, double-tap renames, touch long-press (450ms) or middle-click
+# closes, "+" opens a tab. Requires kitty CSD (niri ssd-titlebar false).
+pkgname=kitty
+epoch=1
+pkgver=0.51.1
+pkgrel=6
+pkgdesc='A modern, hackable, featureful, OpenGL-based terminal emulator (Y900 titlebar tabs)'
+arch=('x86_64' 'aarch64')
+url="https://github.com/KIDult2226/kitty"
+license=('GPL-3.0-only')
+depends=(
+    'cairo'
+    'dbus'
+    'freetype2'
+    'fontconfig'
+    'harfbuzz'
+    'hicolor-icon-theme'
+    'kitty-terminfo'
+    'kitty-shell-integration'
+    'lcms2'
+    'libgl'
+    'libpng'
+    'librsync'
+    'libx11'
+    'libxcursor'
+    'libxkbcommon'
+    'libxkbcommon-x11'
+    'libxi'
+    'openssl'
+    'python3'
+    'wayland'
+    'xxhash'
+    'zlib'
+)
+makedepends=(
+    'go'
+    'libxinerama'
+    'libxrandr'
+    'shader-slang'
+    'simde'
+    'ttf-nerd-fonts-symbols-mono'
+    'wayland-protocols'
+)
+optdepends=(
+    'imagemagick: viewing images with icat'
+    'python-pygments: syntax highlighting in kitty +kitten diff'
+    'libcanberra: playing "bell" sound on terminal bell'
+)
+options=("!lto")
+source=("kitty-${pkgver}-y900.${pkgrel}.tar.xz")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    # Skip the Sphinx docs build (needs furo/sphinx-design/copybutton stack).
+    # kitty 0.51.1 docs are already installed; the package only ships them.
+    mkdir -p docs/_build/html docs/_build/man
+    if [[ -d /usr/share/doc/kitty/html ]]; then
+        cp -a /usr/share/doc/kitty/html/. docs/_build/html/
+    fi
+    if [[ -f /usr/share/man/man1/kitty.1.gz ]]; then
+        gzip -dc /usr/share/man/man1/kitty.1.gz > docs/_build/man/kitty.1
+    fi
+    touch docs/_build/man/kitty.1 docs/_build/html/.keep
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export CGO_CPPFLAGS="${CPPFLAGS}"
+    export CGO_CFLAGS="${CFLAGS}"
+    export CGO_CXXFLAGS="${CXXFLAGS}"
+    export CGO_LDFLAGS="${LDFLAGS}"
+    export GOFLAGS="-buildmode=pie -trimpath -ldflags=-linkmode=external -mod=readonly -modcacherw"
+    python3 setup.py linux-package --update-check-interval=0
+}
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+    cp -r linux-package "${pkgdir}"/usr
+
+    linux-package/bin/kitten __complete__ setup bash | install -Dm644 /dev/stdin "${pkgdir}"/usr/share/bash-completion/completions/kitty
+    linux-package/bin/kitten __complete__ setup fish | install -Dm644 /dev/stdin "${pkgdir}"/usr/share/fish/vendor_completions.d/kitty.fish
+    linux-package/bin/kitten __complete__ setup zsh  | install -Dm644 /dev/stdin "${pkgdir}"/usr/share/zsh/site-functions/_kitty
+
+    install -Dm644 linux-package/share/icons/hicolor/256x256/apps/kitty.png "${pkgdir}"/usr/share/pixmaps/kitty.png
+
+    rm -r "$pkgdir"/usr/share/terminfo
+    rm -r "$pkgdir"/usr/lib/kitty/shell-integration
+
+    if compgen -G "docs/_build/html/_downloads/*/kitty.conf" > /dev/null; then
+        install -Dm644 docs/_build/html/_downloads/*/kitty.conf "${pkgdir}"/usr/share/doc/${pkgname}/kitty.conf
+    fi
+}

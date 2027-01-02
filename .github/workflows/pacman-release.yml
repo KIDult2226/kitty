@@ -1,0 +1,296 @@
+name: pacman-release
+
+# Dual-architecture (x86_64 + aarch64) pacman package builds on GitHub-hosted
+# runners ONLY. Never use self-hosted runners or the Y900 tablet for compilation.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish (e.g. y900-20270102.1)"
+        required: true
+        type: string
+      pkgrel:
+        description: "Package release number (pkgrel)"
+        required: true
+        default: "6"
+        type: string
+      changelog:
+        description: "Release notes / changelog body"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Publish as prerelease"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kitty-pacman-release-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      pkgver: ${{ steps.prep.outputs.pkgver }}
+      epoch: ${{ steps.prep.outputs.epoch }}
+      archive: ${{ steps.prep.outputs.archive }}
+    steps:
+      - name: Guard against self-hosted execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ runner.environment }}" != "github-hosted" ]; then
+            echo "refusing to run on non-GitHub-hosted runner" >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build source archive and patch PKGBUILD
+        id: prep
+        shell: bash
+        env:
+          PKGREL: ${{ inputs.pkgrel }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$PKGREL" =~ ^[0-9]+$ ]] || { echo "invalid pkgrel: $PKGREL" >&2; exit 1; }
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "invalid release_tag: $TAG" >&2; exit 1; }
+          pkgver=$(sed -n 's/^pkgver=//p' packaging/PKGBUILD | head -n1)
+          epoch=$(sed -n 's/^epoch=//p' packaging/PKGBUILD | head -n1)
+          [[ -n "$pkgver" ]] || { echo "missing pkgver" >&2; exit 1; }
+          archive="kitty-${pkgver}-y900.${PKGREL}.tar.xz"
+          mkdir -p build-src
+          git archive --format=tar --prefix="kitty-${pkgver}/" HEAD | xz -T0 -6 > "build-src/${archive}"
+          sha256=$(sha256sum "build-src/${archive}" | awk '{print $1}')
+          python3 - "$pkgver" "$PKGREL" "$sha256" <<'PY'
+          import re, sys
+          from pathlib import Path
+          pkgver, pkgrel, sha = sys.argv[1:4]
+          p = Path("packaging/PKGBUILD")
+          s = p.read_text(encoding="utf-8")
+          s = re.sub(r"^pkgrel=.*$", f"pkgrel={pkgrel}", s, flags=re.M)
+          s = re.sub(r"^sha256sums=\([^)]*\)$", f"sha256sums=('{sha}')", s, flags=re.M)
+          Path("build-src/PKGBUILD").write_text(s, encoding="utf-8")
+          PY
+          echo "pkgver=$pkgver" >> "$GITHUB_OUTPUT"
+          echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+          ls -lh build-src/
+          cat build-src/PKGBUILD | grep -E '^(pkgname|epoch|pkgver|pkgrel|source|sha256sums)='
+
+      - name: Upload source artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: source
+          path: build-src/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    needs: source
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            keyring: archlinux
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            keyring: archlinuxarm
+    steps:
+      - name: Guard against self-hosted execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ runner.environment }}" != "github-hosted" ]; then
+            echo "refusing to run on non-GitHub-hosted runner" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github
+          sparse-checkout-cone-mode: false
+
+      - name: Download source artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: source
+          path: build-src
+
+      - name: Prepare Arch Linux ARM rootfs
+        if: matrix.arch == 'aarch64'
+        uses: ./.github/actions/archlinuxarm
+
+      - name: Prepare x86_64 Arch image
+        if: matrix.arch == 'x86_64'
+        run: docker pull archlinux:base-devel
+
+      - name: Build kitty ${{ matrix.arch }} package
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          KEYRING: ${{ matrix.keyring }}
+          EPOCH: ${{ needs.source.outputs.epoch }}
+          PKGVER: ${{ needs.source.outputs.pkgver }}
+          PKGREL: ${{ inputs.pkgrel }}
+        run: |
+          set -euo pipefail
+          image=archlinux:base-devel
+          if [ "$ARCH" = "aarch64" ]; then
+            image=archlinuxarm:latest
+          fi
+          mkdir -p out
+          docker run --rm \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -e ARCH="$ARCH" \
+            -e KEYRING="$KEYRING" \
+            -e EPOCH="$EPOCH" \
+            -e PKGVER="$PKGVER" \
+            -e PKGREL="$PKGREL" \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -w /work \
+            "$image" \
+            bash -lc '
+              set -euo pipefail
+              export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin
+              if ! id builder >/dev/null 2>&1; then
+                useradd -m -s /bin/bash builder
+              fi
+              chown -R builder:builder /work
+              trap "chown -R \"$HOST_UID:$HOST_GID\" /work 2>/dev/null || true" EXIT
+
+              pacman_args=()
+              if [[ "$KEYRING" == archlinuxarm ]]; then
+                printf "%s\n" \
+                  "Server = https://mirrors.ustc.edu.cn/archlinuxarm/\$arch/\$repo" \
+                  "Server = https://mirrors.tuna.tsinghua.edu.cn/archlinuxarm/\$arch/\$repo" \
+                  > /etc/pacman.d/mirrorlist
+                pacman_args+=(--disable-sandbox-filesystem)
+              fi
+              pacman-key --init
+              pacman-key --populate "$KEYRING"
+              pacman -Syu --noconfirm --needed --disable-download-timeout "${pacman_args[@]}" \
+                base-devel cairo dbus freetype2 fontconfig harfbuzz hicolor-icon-theme \
+                lcms2 libglvnd libpng librsync libx11 libxcursor libxkbcommon \
+                libxkbcommon-x11 libxi openssl python wayland xxhash zlib \
+                go libxinerama libxrandr shader-slang simde ttf-nerd-fonts-symbols-mono wayland-protocols
+
+              su builder -s /bin/bash -c "
+                set -euo pipefail
+                cd /work/build-src
+                export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin
+                export PKGDEST=/work/out
+                export PKGEXT=.pkg.tar.zst
+                makepkg --nodeps --noconfirm --cleanbuild --nocheck
+              "
+
+              expected_name="kitty-${PKGVER}-${PKGREL}-${ARCH}.pkg.tar.zst"
+              shopt -s nullglob
+              built=(/work/out/*.pkg.tar.zst)
+              filtered=()
+              for f in "${built[@]}"; do
+                base="$(basename "$f")"
+                if [[ "$base" == *-debug-* ]]; then
+                  rm -f "$f"
+                  continue
+                fi
+                filtered+=("$f")
+              done
+              [[ "${#filtered[@]}" -eq 1 ]] || { echo "expected 1 package, got: ${filtered[*]}" >&2; exit 1; }
+              src_pkg="${filtered[0]}"
+              if [[ "$(basename "$src_pkg")" != "$expected_name" ]]; then
+                mv -v "$src_pkg" "/work/out/${expected_name}"
+              fi
+              pkg="/work/out/${expected_name}"
+              expected_pkgver="${PKGVER}-${PKGREL}"
+              if [[ -n "$EPOCH" ]]; then
+                expected_pkgver="${EPOCH}:${PKGVER}-${PKGREL}"
+              fi
+              pkginfo=$(bsdtar -xOf "$pkg" .PKGINFO)
+              grep -Fx "pkgname = kitty" <<< "$pkginfo" >/dev/null
+              grep -Fx "pkgver = ${expected_pkgver}" <<< "$pkginfo" >/dev/null
+              grep -Fx "arch = ${ARCH}" <<< "$pkginfo" >/dev/null
+              ls -lh "$pkg"
+            '
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.arch }}
+          path: out/*.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [source, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Guard against self-hosted execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ runner.environment }}" != "github-hosted" ]; then
+            echo "refusing to run on non-GitHub-hosted runner" >&2
+            exit 1
+          fi
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Stage release assets and SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find artifacts -type f \( -name '*.pkg.tar.zst' -o -name 'kitty-*-y900.*.tar.xz' \) -exec cp -L {} dist/ \;
+          cp artifacts/source/PKGBUILD dist/kitty-PKGBUILD
+          shopt -s nullglob
+          pkgs=(dist/*.pkg.tar.zst)
+          [ "${#pkgs[@]}" -eq 2 ] || { echo "expected x86_64 and aarch64 packages, got: ${pkgs[*]}" >&2; exit 1; }
+          (cd dist && sha256sum * > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          CHANGELOG: ${{ inputs.changelog || '' }}
+          IS_PRE: ${{ inputs.prerelease || 'false' }}
+        run: |
+          set -euo pipefail
+          notes="$CHANGELOG"
+          if [ -z "$notes" ]; then
+            notes="Y900 kitty $TAG — dual-arch (x86_64 + aarch64) pacman packages and source archive, built on GitHub-hosted runners."
+          fi
+          args=()
+          if [ "$IS_PRE" = "true" ]; then args+=(--prerelease); fi
+          release_state=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null || true)
+          if [ -z "$release_state" ]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "Y900 kitty $TAG" --notes "$notes" --draft "${args[@]}"
+          else
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes" "${args[@]}"
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/* --clobber
+          if [ "$release_state" != "false" ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false "${args[@]}"
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,assets --jq '{tag:.tagName,isDraft:.isDraft,assets:[.assets[].name]}'
